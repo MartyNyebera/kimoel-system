@@ -27,11 +27,11 @@
     </script>
 
     <script>
-      (function() {
-        var path = window.location.pathname;
-        var manifest = '/manifest-admin.json';
-        var appleTitle = 'Kimoel Admin';
-        var themeColor = '#0f172a';
+      document.addEventListener('DOMContentLoaded', () => {
+        const path = window.location.pathname;
+        let manifest = '/manifest-admin.json';
+        let appleTitle = 'Kimoel Admin';
+        let themeColor = '#0f172a';
         
         if (path.startsWith('/employee')) {
           manifest = '/manifest-employee.json';
@@ -44,18 +44,17 @@
         }
         
         // Set correct manifest
-        document.getElementById('pwa-manifest')
-          .setAttribute('href', manifest);
+        const manifestEl = document.getElementById('pwa-manifest');
+        if (manifestEl) manifestEl.setAttribute('href', manifest);
         
         // Set correct apple title
-        document.getElementById('pwa-apple-title')
-          .setAttribute('content', appleTitle);
+        const appleTitleEl = document.getElementById('pwa-apple-title');
+        if (appleTitleEl) appleTitleEl.setAttribute('content', appleTitle);
         
         // Set correct theme color
-        document.querySelector(
-          'meta[name="theme-color"]')
-          .setAttribute('content', themeColor);
-      })();
+        const themeEl = document.querySelector('meta[name="theme-color"]');
+        if (themeEl) themeEl.setAttribute('content', themeColor);
+      });
     </script>
 
     <!-- Manifest -->
