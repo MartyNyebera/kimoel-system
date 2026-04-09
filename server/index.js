@@ -4569,6 +4569,19 @@ const startServer = async () => {
     }
   }
 
+  // Keep-alive ping: prevent Render free tier from sleeping (pings every 14 min)
+  if (process.env.NODE_ENV === 'production') {
+    const RENDER_URL = process.env.RENDER_EXTERNAL_URL || `http://0.0.0.0:${PORT}`;
+    setInterval(async () => {
+      try {
+        await fetch(`${RENDER_URL}/health`);
+        console.log('🏓 Keep-alive ping sent');
+      } catch (e) {
+        console.log('⚠️ Keep-alive ping failed:', e.message);
+      }
+    }, 14 * 60 * 1000);
+  }
+
   return httpServer;
 };
 

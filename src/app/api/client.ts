@@ -44,11 +44,11 @@ function getAuthHeaders(): Record<string, string> {
 
 export async function fetchApi<T>(path: string, options?: RequestInit): Promise<T> {
   const headers = { 'Content-Type': 'application/json', ...getAuthHeaders(), ...options?.headers } as Record<string, string>;
-  
-  const fetchWithRetry = async (retries = 3, delay = 1000): Promise<Response> => {
+
+  const fetchWithRetry = async (retries = 5, delay = 1500): Promise<Response> => {
     try {
       const res = await fetch(`${API_BASE}${path}`, { ...options, headers });
-      
+
       // Handle auth errors immediately (no retry)
       if (res.status === 401) {
         const isAuthEndpoint = path.startsWith('/api/auth/');
@@ -58,15 +58,21 @@ export async function fetchApi<T>(path: string, options?: RequestInit): Promise<
         }
         return res;
       }
-      
+
+      // Detect Render cold-start: server returns HTML instead of JSON
+      const contentType = res.headers.get('content-type') || '';
+      if (contentType.includes('text/html') && retries > 0) {
+        await new Promise(resolve => setTimeout(resolve, delay));
+        return fetchWithRetry(retries - 1, delay * 1.5);
+      }
+
       // Check if status is retryable
       const shouldRetry = [408, 429, 500, 502, 503, 504].includes(res.status);
-      
       if (!res.ok && shouldRetry && retries > 0) {
         await new Promise(resolve => setTimeout(resolve, delay));
         return fetchWithRetry(retries - 1, delay * 2);
       }
-      
+
       return res;
     } catch (error) {
       // Network errors - retry
@@ -77,21 +83,26 @@ export async function fetchApi<T>(path: string, options?: RequestInit): Promise<
       throw error;
     }
   };
-  
+
   const res = await fetchWithRetry();
-  
+
   // Handle non-retryable errors
   if (!res.ok) {
     const err = await res.json().catch(() => ({ error: res.statusText }));
     throw new Error(`API request failed for ${path}: ${err.error || `HTTP ${res.status}`}`);
   }
-  
+
   // Handle empty responses (like DELETE operations)
   const text = await res.text();
   if (!text) {
     return {} as T;
   }
-  
+
+  // Guard against HTML responses that slipped through (Render cold start edge case)
+  if (text.trimStart().startsWith('<!DOCTYPE') || text.trimStart().startsWith('<html')) {
+    throw new Error(`Server returned HTML instead of JSON for ${path} — server may be waking up, please retry.`);
+  }
+
   return JSON.parse(text);
 }
 
