@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { Truck, User, RefreshCw, CheckCircle, X } from 'lucide-react';
 import { fetchApi } from '../api/client';
+import { toast } from 'sonner';
 
 interface DriverAccount {
   id: number;
@@ -57,14 +58,23 @@ export function DriverVehicleAssignment() {
 
   const handleAssign = async (driverId: number) => {
     setSaving(driverId);
+    const vehicleId = selectedVehicle[driverId] || null;
+    // Optimistic: update driver's vehicle info immediately
+    const vehicle = vehicles.find(v => v.id === vehicleId);
+    setDrivers(prev => prev.map(d =>
+      d.id === driverId
+        ? { ...d, vehicle_id: vehicleId, vehicle_name: vehicle?.unit_name || null, plate_number: vehicle?.plate_number || null }
+        : d
+    ));
     try {
       await fetchApi(`/admin/drivers/${driverId}/assign-vehicle`, {
         method: 'PUT',
-        body: JSON.stringify({ vehicle_id: selectedVehicle[driverId] || null }),
+        body: JSON.stringify({ vehicle_id: vehicleId }),
       });
-      await loadData();
+      toast.success('Vehicle assigned successfully');
     } catch (err) {
-      alert('Failed to assign vehicle. Please try again.');
+      await loadData();
+      toast.error('Failed to assign vehicle. Please try again.');
     } finally {
       setSaving(null);
     }

@@ -94,14 +94,29 @@ export function MiscellaneousManagement() {
       };
 
       if (editingExpense) {
-        await updateMiscellaneousExpense(editingExpense.id, expenseData);
+        const updated = await updateMiscellaneousExpense(editingExpense.id, expenseData) as any;
+        setExpenses(prev => prev.map(e =>
+          e.id === editingExpense.id
+            ? { ...e, ...expenseData, description: editForm.description, amount: parseFloat(editForm.amount), category: editForm.category, expenseDate: editForm.expenseDate, ...(updated || {}) }
+            : e
+        ));
         toast.success('Miscellaneous expense updated successfully');
       } else {
-        await createMiscellaneousExpense(expenseData);
+        const created = await createMiscellaneousExpense(expenseData) as any;
+        const newExpense: MiscellaneousExpense = {
+          id: created?.id || String(Date.now()),
+          description: editForm.description,
+          amount: parseFloat(editForm.amount),
+          category: editForm.category,
+          expenseDate: editForm.expenseDate,
+          createdBy: 'Admin',
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+          ...(created || {}),
+        };
+        setExpenses(prev => [newExpense, ...prev]);
         toast.success('Miscellaneous expense created successfully');
       }
-
-      await fetchExpenses();
       setShowCreateModal(false);
       setEditingExpense(null);
       setEditForm({
@@ -110,8 +125,6 @@ export function MiscellaneousManagement() {
         category: '',
         expenseDate: new Date().toISOString().split('T')[0]
       });
-
-      // Trigger Business Overview refresh
       window.dispatchEvent(new CustomEvent('ordersUpdated'));
     } catch (error) {
       console.error('Error saving miscellaneous expense:', error);
@@ -125,15 +138,15 @@ export function MiscellaneousManagement() {
       return;
     }
 
+    // Optimistic: remove immediately
+    setExpenses(prev => prev.filter(e => e.id !== id));
     try {
       await deleteMiscellaneousExpense(id);
       toast.success('Miscellaneous expense deleted successfully');
-      await fetchExpenses();
-      
-      // Trigger Business Overview refresh
       window.dispatchEvent(new CustomEvent('ordersUpdated'));
     } catch (error) {
       console.error('Error deleting miscellaneous expense:', error);
+      await fetchExpenses();
       toast.error('Failed to delete miscellaneous expense');
     }
   };
