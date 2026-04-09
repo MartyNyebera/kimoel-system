@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react';
 import { Package, Clock, CheckCircle, XCircle, User, Calendar, Tag, Filter, Search, RefreshCw, X, Trash2, Printer } from 'lucide-react';
 import { fetchApi, getStoredAuth } from '../api/client';
+import { toast } from 'sonner';
+import { emit } from '../hooks/useAppEvents';
 
 interface MaterialRequest {
   id: number;
@@ -488,29 +490,29 @@ export function MaterialRequests({ onBack }: MaterialRequestsProps) {
     return matchesFilter && matchesSearch;
   });
 
-  // Handle approve/reject
+  // Handle approve/reject — optimistic update, no refetch
   const handleReview = async (requestId: number, status: 'approved' | 'rejected', adminNotes?: string) => {
     setProcessingId(requestId);
+    // Optimistic: update status in list immediately
+    const changes = { status, admin_notes: adminNotes || '', reviewed_at: new Date().toISOString() };
+    setRequests(prev => prev.map(r => r.id === requestId ? { ...r, ...changes } : r));
+    if (selectedRequest?.id === requestId) setSelectedRequest(prev => prev ? { ...prev, ...changes } : prev);
+    setShowDetailsModal(false);
+    setSelectedRequest(null);
     try {
       const auth = getStoredAuth();
-      const adminId = auth?.user?.id ? parseInt(auth.user.id) : 1; // Fallback to ID 1
-      
+      const adminId = auth?.user?.id ? parseInt(auth.user.id) : 1;
       await fetchApi(`/material-requests/${requestId}/review`, {
         method: 'PUT',
-        body: JSON.stringify({
-          status,
-          admin_notes: adminNotes || '',
-          reviewed_by: adminId,
-        }),
+        body: JSON.stringify({ status, admin_notes: adminNotes || '', reviewed_by: adminId }),
       });
-
-      // Refresh requests
-      await fetchRequests();
-      setShowDetailsModal(false);
-      setSelectedRequest(null);
+      emit('material-request:updated', { id: requestId, changes });
+      toast.success(`Request ${status} successfully`);
     } catch (error) {
       console.error('Error reviewing request:', error);
-      alert('Failed to update request');
+      // Rollback
+      await fetchRequests();
+      toast.error('Failed to update request');
     } finally {
       setProcessingId(null);
     }

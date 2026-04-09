@@ -7,6 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import { X } from 'lucide-react';
 import { toast } from 'sonner';
 import { fetchApi } from '../api/client';
+import { emit } from '../hooks/useAppEvents';
 
 interface CreateInventoryItemModalProps {
   onClose: () => void;
@@ -52,7 +53,7 @@ export function CreateInventoryItemModal({ onClose, onCreated }: CreateInventory
     try {
       setLoading(true);
       
-      await fetchApi('/inventory', {
+      const newItem = await fetchApi('/inventory', {
         method: 'POST',
         body: JSON.stringify({
           itemCode: form.itemCode,
@@ -66,6 +67,23 @@ export function CreateInventoryItemModal({ onClose, onCreated }: CreateInventory
         }),
       });
 
+      const status = quantity === 0 ? 'out-of-stock' : quantity <= 10 ? 'low-stock' : 'in-stock';
+      const createdItem = newItem as any;
+      emit('inventory:created', {
+        item: {
+          id: createdItem?.id,
+          itemCode: form.itemCode,
+          itemName: form.itemName,
+          description: form.description,
+          quantity,
+          unit: form.unit,
+          location: form.location,
+          supplier: form.supplier,
+          unitCost,
+          status,
+          lastUpdated: new Date().toISOString().split('T')[0],
+        }
+      });
       toast.success('Inventory item created successfully!');
       onCreated();
       onClose();

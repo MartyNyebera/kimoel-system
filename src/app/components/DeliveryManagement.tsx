@@ -1,5 +1,7 @@
 import { useState, useEffect } from 'react';
 import { fetchApi } from '../api/client';
+import { toast } from 'sonner';
+import { emit } from '../hooks/useAppEvents';
 import {
   Truck, Package, User, RefreshCw, CheckCircle, Clock,
   Navigation, AlertCircle, ChevronDown, ChevronUp, X, Send
@@ -204,8 +206,9 @@ export function DeliveryManagement() {
 
       await loadAll();
       setExpandedSO(null);
+      toast.success('Delivery dispatched successfully!');
     } catch (err: any) {
-      alert(err?.message || 'Failed to dispatch delivery.');
+      toast.error(err?.message || 'Failed to dispatch delivery.');
     } finally {
       setDispatching(null);
     }
@@ -213,14 +216,24 @@ export function DeliveryManagement() {
 
   const handleUpdateStatus = async (deliveryId: string, status: string) => {
     setIsStatusUpdating(deliveryId);
+    // Optimistic update: change status in UI immediately
+    const timeKey = status === 'Picked Up' ? 'picked_up_time'
+      : status === 'In Transit' ? 'in_transit_time'
+      : status === 'Arrived' ? 'arrived_time'
+      : status === 'Completed' ? 'completed_time' : null;
+    const changes: Partial<Delivery> = { status, ...(timeKey ? { [timeKey]: new Date().toISOString() } : {}) };
+    setDeliveries(prev => prev.map(d => d.id === deliveryId ? { ...d, ...changes } : d));
     try {
       await fetchApi(`/deliveries/${deliveryId}/status`, {
         method: 'PUT',
         body: JSON.stringify({ status }),
       });
-      await loadAll();
+      emit('delivery:updated', { id: deliveryId, changes });
+      toast.success(`Delivery status updated to ${status}`);
     } catch (err) {
-      alert('Failed to update status.');
+      // Rollback by reloading
+      await loadAll();
+      toast.error('Failed to update status.');
     } finally {
       setIsStatusUpdating(null);
     }

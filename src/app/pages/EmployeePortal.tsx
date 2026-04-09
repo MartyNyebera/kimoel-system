@@ -1,7 +1,9 @@
 ﻿import { useState, useEffect } from 'react';
 import { Package, ClipboardList, Bell, LogOut, Menu, X, User, Wifi, WifiOff, AlertCircle, FileText, Clock, Search } from 'lucide-react';
+import { toast } from 'sonner';
 import ErrorBoundary from '../components/ErrorBoundary';
 import { PageErrorFallback } from '../components/PageErrorFallback';
+import { useOn, emit } from '../hooks/useAppEvents';
 
 export type EmployeeView = 'inventory' | 'requests' | 'history' | 'notifications';
 
@@ -202,6 +204,19 @@ export function EmployeePortal() {
     if (Object.keys(errors).length > 0) { setFormErrors(errors); return; }
     setIsSubmitting(true);
     setFormErrors({});
+    // Optimistic: add a temporary pending request immediately
+    const tempId = Date.now();
+    const optimisticRequest: MaterialRequest = {
+      id: tempId,
+      ...requestForm,
+      status: 'pending',
+      created_at: new Date().toISOString(),
+      employee_name: employee?.full_name || employee?.email || 'Unknown',
+    };
+    setRequests(prev => [optimisticRequest, ...prev]);
+    setRequestForm({ item_name: '', item_code: '', quantity_requested: '', unit: '', purpose: '', urgency: 'normal' });
+    setSelectedItem(null);
+    setView('history');
     try {
       const result = await fetchApi('/material-requests', {
         method: 'POST',
@@ -211,13 +226,14 @@ export function EmployeePortal() {
           employee_name: employee?.full_name || employee?.email || 'Unknown',
         }),
       });
-      setRequests(prev => [result, ...prev]);
-      setRequestForm({ item_name: '', item_code: '', quantity_requested: '', unit: '', purpose: '', urgency: 'normal' });
-      setSelectedItem(null);
-      setView('history');
-      alert('Request submitted successfully!');
+      // Replace temp with real result
+      setRequests(prev => prev.map(r => r.id === tempId ? result : r));
+      emit('material-request:created', { request: result });
+      toast.success('Request submitted successfully!');
     } catch (err) {
-      alert('Failed to submit request. Please try again.');
+      // Rollback on failure
+      setRequests(prev => prev.filter(r => r.id !== tempId));
+      toast.error('Failed to submit request. Please try again.');
     } finally {
       setIsSubmitting(false);
     }
@@ -269,6 +285,11 @@ export function EmployeePortal() {
     window.addEventListener('offline', check);
     return () => { window.removeEventListener('online', check); window.removeEventListener('offline', check); };
   }, []);
+
+  // Instant update when admin approves/rejects a material request
+  useOn('material-request:updated', ({ id, changes }) => {
+    setRequests(prev => prev.map(r => r.id === id ? { ...r, ...changes } : r));
+  });
 
   const uniqueLocations = Array.from(new Set(inventory.map(i => i.location || '').filter(Boolean)));
 

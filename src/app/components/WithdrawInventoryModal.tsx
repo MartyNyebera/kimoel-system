@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { X, Package, AlertTriangle } from 'lucide-react';
 import { fetchApi } from '../api/client';
 import { toast } from 'sonner';
+import { emit } from '../hooks/useAppEvents';
 
 interface WithdrawInventoryModalProps {
   isOpen: boolean;
@@ -55,11 +56,12 @@ export function WithdrawInventoryModal({ isOpen, onClose, item, onSuccess }: Wit
         })
       });
       
+      const newQuantity = item.quantity - quantity;
+      const newStatus = newQuantity === 0 ? 'out-of-stock' : newQuantity <= 10 ? 'low-stock' : 'in-stock';
+      emit('inventory:withdrawn', { id: item.id, newQuantity, newStatus });
       toast.success(`Successfully withdrew ${quantity} ${item.unit} of ${item.itemName}`);
       onSuccess();
       onClose();
-      
-      // Reset form
       setWithdrawQuantity('');
       setReason('');
       

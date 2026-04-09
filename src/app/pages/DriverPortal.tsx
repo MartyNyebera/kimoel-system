@@ -1,8 +1,10 @@
 import { useState, useEffect, useRef } from 'react';
 import { Truck, MapPin, MessageSquare, LogOut, Send,
   Paperclip, CheckCircle, Navigation, NavigationOff, Gauge } from 'lucide-react';
+import { toast } from 'sonner';
 import ErrorBoundary from '../components/ErrorBoundary';
 import { PageErrorFallback } from '../components/PageErrorFallback';
+import { emit } from '../hooks/useAppEvents';
 
 // Driver-specific fetch function
 const fetchDriverApi = async (path: string, options?: RequestInit) => {
@@ -128,7 +130,7 @@ export function DriverPortal() {
 
   const startGPS = (driverData: any) => {
     if (!navigator.geolocation) {
-      alert('GPS not supported on this device');
+      toast.error('GPS not supported on this device');
       return;
     }
     setGpsActive(true);
@@ -205,6 +207,12 @@ export function DriverPortal() {
     deliveryId: string, status: string, source?: string
   ) => {
     setIsStatusUpdating(deliveryId);
+    // Optimistic: update status immediately
+    setDeliveries(prev => prev.map(d =>
+      (d.id === deliveryId || d.delivery_id === deliveryId)
+        ? { ...d, status, delivery_status: status }
+        : d
+    ));
     try {
       const endpoint = source === 'legacy'
         ? `/driver-deliveries/${deliveryId}/status`
@@ -213,10 +221,13 @@ export function DriverPortal() {
         method: 'PUT',
         body: JSON.stringify({ status })
       });
-      if (driver) loadDeliveries(driver.id);
+      emit('delivery:updated', { id: deliveryId, changes: { status } });
+      toast.success(`Status updated to ${status}`);
     } catch (error) {
       console.error('Failed to update delivery status:', error);
-      alert('Failed to update status');
+      // Rollback
+      if (driver) loadDeliveries(driver.id);
+      toast.error('Failed to update status');
     } finally {
       setIsStatusUpdating(null);
     }
@@ -225,21 +236,37 @@ export function DriverPortal() {
   const handleSendMessage = async () => {
     if (!newMessage.trim() || !driver) return;
     setIsSendingMessage(true);
+    const tempMsg = {
+      id: `temp-${Date.now()}`,
+      driver_id: driver.id,
+      driver_name: driver.full_name,
+      sender_type: 'driver',
+      message: newMessage,
+      created_at: new Date().toISOString(),
+      is_read: false,
+    };
+    // Optimistic: append message immediately
+    setMessages(prev => [...prev, tempMsg]);
+    const msgText = newMessage;
+    setNewMessage('');
     try {
-      await fetchDriverApi('/driver/messages', {
+      const result = await fetchDriverApi('/driver/messages', {
         method: 'POST',
         body: JSON.stringify({
           driver_id: driver.id,
           driver_name: driver.full_name,
           sender_type: 'driver',
-          message: newMessage
+          message: msgText
         })
       });
-      setNewMessage('');
-      loadMessages(driver.id);
+      // Replace temp with real message
+      setMessages(prev => prev.map(m => m.id === tempMsg.id ? { ...tempMsg, ...result } : m));
+      emit('driver-chat:message', { message: result });
     } catch (error) {
       console.error('Failed to send message:', error);
-      alert('Failed to send message. Please try again.');
+      setMessages(prev => prev.filter(m => m.id !== tempMsg.id));
+      setNewMessage(msgText);
+      toast.error('Failed to send message. Please try again.');
     } finally {
       setIsSendingMessage(false);
     }
@@ -266,7 +293,7 @@ export function DriverPortal() {
       });
       loadMessages(driver.id);
     } catch {
-      alert('Failed to upload file');
+      toast.error('Failed to upload file');
     }
   };
 

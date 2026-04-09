@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { X, Package, Save } from 'lucide-react';
 import { toast } from 'sonner';
 import { fetchApi } from '../api/client';
+import { emit } from '../hooks/useAppEvents';
 
 interface EditInventoryModalSimpleProps {
   isOpen: boolean;
@@ -52,7 +53,24 @@ export function EditInventoryModalSimple({ isOpen, onClose, item, onSuccess }: E
         method: 'PATCH',
         body: JSON.stringify(formData)
       });
-      
+
+      const qty = Number(formData.quantity);
+      const status = qty === 0 ? 'out-of-stock' : qty <= 10 ? 'low-stock' : 'in-stock';
+      emit('inventory:updated', {
+        item: {
+          id: item.id,
+          itemCode: item.itemCode,
+          itemName: formData.itemName,
+          description: formData.description,
+          quantity: qty,
+          unit: formData.unit,
+          location: formData.location,
+          supplier: formData.supplier,
+          unitCost: Number(formData.unitCost),
+          status,
+          lastUpdated: new Date().toISOString().split('T')[0],
+        }
+      });
       toast.success('Inventory item updated successfully');
       onSuccess();
       onClose();

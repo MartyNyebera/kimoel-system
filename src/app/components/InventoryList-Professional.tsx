@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { Package, Plus, Search, Filter, ArrowUpDown, Eye, X, Minus, Edit, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { fetchApi } from '../api/client';
+import { useOn, emit } from '../hooks/useAppEvents';
 import { CreateInventoryItemModal } from './CreateInventoryItemModal';
 import { EditInventoryModalSimple } from './EditInventoryModalSimple';
 import { WithdrawInventoryModal } from './WithdrawInventoryModal';
@@ -75,41 +76,15 @@ export function InventoryList({ isAdmin }: InventoryListProps) {
   };
 
   const handleDelete = async (itemId: string) => {
-    // Optimistic update: remove item from UI immediately
     const originalInventory = [...inventory];
     setInventory(prev => prev.filter(item => item.id !== itemId));
-    
+    toast.success('Inventory item deleted');
     try {
-      console.log('Deleting inventory item:', itemId);
-      
-      // Show success immediately
-      toast.success('Inventory item deleted successfully');
-      
-      // Then confirm with server
-      const response = await fetchApi(`/inventory/${itemId}`, {
-        method: 'DELETE'
-      });
-      
-      console.log('Delete response:', response);
-      console.log('Delete successful, keeping item removed');
-      
-      // Refresh inventory to ensure consistency after a short delay
-      setTimeout(() => {
-        fetchInventory();
-      }, 500);
-      
+      await fetchApi(`/inventory/${itemId}`, { method: 'DELETE' });
+      emit('inventory:deleted', { id: itemId });
     } catch (error: any) {
-      console.error('Delete error:', error);
-      console.error('Error details:', error.message, error.status);
-      console.error('Full error object:', error);
-      
-      // Temporarily comment out rollback to see what happens
-      // setInventory(originalInventory);
-      
-      // Show more detailed error message
-      const errorMessage = error.message || error.error || 'Failed to delete inventory item';
-      toast.error(`Delete failed: ${errorMessage}`);
-      console.log('Error occurred but keeping item removed for debugging');
+      setInventory(originalInventory);
+      toast.error(`Delete failed: ${error.message || 'Unknown error'}`);
     }
   };
 
@@ -181,15 +156,24 @@ export function InventoryList({ isAdmin }: InventoryListProps) {
     fetchInventory();
   }, [refreshKey]);
 
-  // Real-time refresh - listen for inventory updates
-  useEffect(() => {
-    const handleInventoryUpdated = () => {
-      fetchInventory();
-    };
-
-    window.addEventListener('inventoryUpdated', handleInventoryUpdated);
-    return () => window.removeEventListener('inventoryUpdated', handleInventoryUpdated);
-  }, []);
+  // Instant state updates via event bus — no refetch needed
+  useOn('inventory:created', ({ item }) => {
+    setInventory(prev => {
+      if (prev.some(i => i.id === item.id)) return prev;
+      return [item, ...prev];
+    });
+  });
+  useOn('inventory:updated', ({ item }) => {
+    setInventory(prev => prev.map(i => i.id === item.id ? item : i));
+  });
+  useOn('inventory:deleted', ({ id }) => {
+    setInventory(prev => prev.filter(i => i.id !== id));
+  });
+  useOn('inventory:withdrawn', ({ id, newQuantity, newStatus }) => {
+    setInventory(prev => prev.map(i =>
+      i.id === id ? { ...i, quantity: newQuantity, status: newStatus as any } : i
+    ));
+  });
 
   const totalItems = inventory.length;
   const inStockCount = inventory.filter(item => item.status === 'in-stock').length;
