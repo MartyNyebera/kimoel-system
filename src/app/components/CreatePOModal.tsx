@@ -3,6 +3,7 @@ import { fetchApi, createPurchaseOrder, createSalesOrder } from '../api/client';
 import { Button } from './ui/button';
 import { X, Plus, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
+import { emit } from '../hooks/useAppEvents';
 
 interface LineItem {
   id: string;
@@ -200,16 +201,11 @@ export function CreateSOModal({ onClose, onCreated }: CreateSOModalProps) {
       console.log('Line items:', lineItems);
       console.log('Total amount:', calculateTotal());
 
-      const result = await createSalesOrder(soData);
+      const result = await createSalesOrder(soData) as any;
       console.log('Sales Order created successfully:', result);
-      
+      emit('sales:created', { order: { ...soData, id: result?.id, ...result } });
       toast.success('Sales Order created successfully!');
       onCreated();
-      
-      // Dispatch events to notify other components
-      window.dispatchEvent(new CustomEvent('salesOrderUpdated', { 
-        detail: { action: 'created' } 
-      }));
       window.dispatchEvent(new CustomEvent('ordersUpdated'));
     } catch (err: any) {
       console.error('Sales Order creation error:', err);

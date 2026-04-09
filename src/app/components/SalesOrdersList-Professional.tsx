@@ -4,6 +4,7 @@ import { fetchVehicles, type Vehicle } from '../api/fleet';
 import { CreateSOModal } from './CreatePOModal';
 import { FileText, Plus, DollarSign, Calendar, Building2, Truck, Edit, Filter, Printer, Trash2, X, Search, Check, Package } from 'lucide-react';
 import { toast } from 'sonner';
+import { emit, useOn } from '../hooks/useAppEvents';
 
 const formatDate = (dateString: string) => {
   if (!dateString) return 'N/A';
@@ -68,6 +69,20 @@ export function SalesOrdersList({ isAdmin = false }: SalesOrdersListProps) {
     customerContact: '',
     preparedBy: '',
     reviewedBy: '',
+  });
+
+  // Instant updates via event bus
+  useOn('sales:created', ({ order }) => {
+    setOrders(prev => {
+      if (prev.some(o => o.id === order.id)) return prev;
+      return [order, ...prev];
+    });
+  });
+  useOn('sales:deleted', ({ id }) => {
+    setOrders(prev => prev.filter(o => o.id !== id));
+  });
+  useOn('sales:updated', ({ order }) => {
+    setOrders(prev => prev.map(o => o.id === order.id ? { ...o, ...order } : o));
   });
 
   useEffect(() => {
@@ -298,28 +313,19 @@ export function SalesOrdersList({ isAdmin = false }: SalesOrdersListProps) {
       
       console.log('🔧 Updated Sales Order response:', updated);
       
-      // Then refresh data from server
-      await fetchSalesOrders();
-      
+      // Optimistic: update in local state immediately
+      setOrders(prev => prev.map(o =>
+        o.id === selectedPO.id
+          ? { ...o, status: editForm.status as any, description: newDescription, client: editForm.customerName }
+          : o
+      ));
       setIsEditing(false);
       toast.success('Sales order updated successfully');
-      
-      // Trigger Overview refresh
+      emit('sales:updated', { order: { id: selectedPO.id, status: editForm.status } });
       window.dispatchEvent(new CustomEvent('ordersUpdated'));
-      
-      // Dispatch event to notify other components
-      window.dispatchEvent(new CustomEvent('salesOrderUpdated', { 
-        detail: { orderId: selectedPO.id, status: editForm.status } 
-      }));
-      setTimeout(() => {
-        setRefreshKey(prev => prev + 1);
-      }, 1000);
-      
     } catch (error) {
       console.error('❌ Error updating sales order:', error);
       toast.error('Failed to update sales order');
-      
-      // Revert optimistic update on error
       setRefreshKey(prev => prev + 1);
     }
   };
@@ -341,16 +347,10 @@ export function SalesOrdersList({ isAdmin = false }: SalesOrdersListProps) {
       await deleteSalesOrder(po.id);
       const duration = Date.now() - startTime;
       
-      // Remove from local state immediately
       setOrders(prev => prev.filter(p => p.id !== po.id));
-      
       toast.success(`Sales order deleted in ${duration}ms`);
-      
-      // Dispatch event to notify other components
-      window.dispatchEvent(new CustomEvent('salesOrderUpdated', { 
-        detail: { orderId: po.id, action: 'deleted' } 
-      }));
-      setRefreshKey(prev => prev + 1);
+      emit('sales:deleted', { id: po.id });
+      window.dispatchEvent(new CustomEvent('ordersUpdated'));
     } catch (error) {
       console.error('Error deleting sales order:', error);
       
@@ -1532,7 +1532,6 @@ export function SalesOrdersList({ isAdmin = false }: SalesOrdersListProps) {
           onClose={() => setShowCreateModal(false)}
           onCreated={() => {
             setShowCreateModal(false);
-            setRefreshKey(prev => prev + 1);
           }}
         />
       )}

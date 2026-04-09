@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import { fetchApi } from '../api/client';
+import { toast } from 'sonner';
+import { emit, useOn } from '../hooks/useAppEvents';
 import { Truck, Plus, X, ChevronDown, Clock, CheckCircle2, AlertCircle, Navigation } from 'lucide-react';
 
 interface Delivery {
@@ -82,12 +84,14 @@ export function DeliveriesList({ isAdmin }: { isAdmin: boolean }) {
     setSaving(true);
     setFormError('');
     try {
-      await fetchApi('/deliveries', {
+      const newDelivery = await fetchApi<Delivery>('/deliveries', {
         method: 'POST',
         body: JSON.stringify({ ...form, vehicle_id: form.vehicle_id || null, driver_id: form.driver_id || null }),
       });
+      setDeliveries(prev => [newDelivery, ...prev]);
+      emit('delivery:created', { delivery: newDelivery });
       setModalOpen(false);
-      fetchAll();
+      toast.success('Delivery created successfully!');
     } catch (err: any) {
       setFormError(err?.message || 'Failed to create delivery.');
     }
@@ -96,18 +100,21 @@ export function DeliveriesList({ isAdmin }: { isAdmin: boolean }) {
 
   const updateStatus = async (delivery: Delivery, newStatus: string) => {
     setStatusUpdating(delivery.id);
+    // Optimistic: update status immediately in list and detail panel
+    setDeliveries(prev => prev.map(d => d.id === delivery.id ? { ...d, status: newStatus } : d));
+    if (detailDelivery?.id === delivery.id) setDetailDelivery(prev => prev ? { ...prev, status: newStatus } : prev);
     try {
       await fetchApi(`/deliveries/${delivery.id}/status`, {
         method: 'PUT',
         body: JSON.stringify({ status: newStatus }),
       });
-      fetchAll();
-      if (detailDelivery?.id === delivery.id) {
-        const updated = await fetchApi<Delivery>(`/deliveries/${delivery.id}`);
-        setDetailDelivery(updated);
-      }
+      emit('delivery:updated', { id: delivery.id, changes: { status: newStatus } });
+      toast.success(`Status updated to ${newStatus}`);
     } catch (err: any) {
-      alert(err?.message || 'Failed to update status.');
+      // Rollback
+      setDeliveries(prev => prev.map(d => d.id === delivery.id ? { ...d, status: delivery.status } : d));
+      if (detailDelivery?.id === delivery.id) setDetailDelivery(prev => prev ? { ...prev, status: delivery.status } : prev);
+      toast.error(err?.message || 'Failed to update status.');
     }
     setStatusUpdating(null);
   };

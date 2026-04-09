@@ -3,6 +3,7 @@ import { FileText, Plus, ShoppingCart, Package, Edit, Trash2, Filter, Printer, X
 import { toast } from 'sonner';
 import { fetchApi, updatePurchaseOrder, deletePurchaseOrder } from '../api/client';
 import { CreatePurchaseOrderModal } from './CreatePurchaseOrderModal';
+import { emit, useOn } from '../hooks/useAppEvents';
 
 interface PurchaseOrder {
   id: string;
@@ -29,6 +30,20 @@ export function PurchaseOrderList({ isAdmin }: PurchaseOrderListProps) {
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedPO, setSelectedPO] = useState<PurchaseOrder | null>(null);
   const [isEditing, setIsEditing] = useState(false);
+
+  // Instant updates via event bus
+  useOn('orders:created', ({ order }) => {
+    setPurchaseOrders(prev => {
+      if (prev.some(p => p.id === order.id)) return prev;
+      return [order, ...prev];
+    });
+  });
+  useOn('orders:deleted', ({ id }) => {
+    setPurchaseOrders(prev => prev.filter(p => p.id !== id));
+  });
+  useOn('orders:updated', ({ order }) => {
+    setPurchaseOrders(prev => prev.map(p => p.id === order.id ? { ...p, ...order } : p));
+  });
   const [editForm, setEditForm] = useState({
     status: '',
     description: '',
@@ -266,15 +281,17 @@ export function PurchaseOrderList({ isAdmin }: PurchaseOrderListProps) {
       const updated = await updatePurchaseOrder(selectedPO.id, { status: newStatus, description: editForm.description });
       console.log('Backend updated:', updated);
       
+      // Optimistic: update local state immediately
+      setPurchaseOrders(prev => prev.map(p =>
+        p.id === selectedPO.id ? { ...p, status: newStatus as any, description: editForm.description } : p
+      ));
       setIsEditing(false);
       toast.success('Purchase order updated successfully');
-      
-      // Trigger Overview refresh to ensure consistency
+      emit('orders:updated', { order: { id: selectedPO.id, status: newStatus } });
       window.dispatchEvent(new CustomEvent('ordersUpdated'));
     } catch (error) {
       console.error('Error updating purchase order:', error);
       toast.error('Failed to update purchase order');
-      // Revert on error
       fetchPurchaseOrders();
     }
   };
@@ -286,11 +303,9 @@ export function PurchaseOrderList({ isAdmin }: PurchaseOrderListProps) {
 
     try {
       await deletePurchaseOrder(po.id);
-      setPurchaseOrders(purchaseOrders.filter(p => p.id !== po.id));
+      setPurchaseOrders(prev => prev.filter(p => p.id !== po.id));
       toast.success('Purchase order deleted successfully');
-      setRefreshKey(prev => prev + 1);
-      
-      // Trigger Overview refresh
+      emit('orders:deleted', { id: po.id });
       window.dispatchEvent(new CustomEvent('ordersUpdated'));
     } catch (error) {
       console.error('Error deleting purchase order:', error);
@@ -1427,7 +1442,7 @@ export function PurchaseOrderList({ isAdmin }: PurchaseOrderListProps) {
           onClose={() => setShowCreateModal(false)}
           onCreated={() => {
             setShowCreateModal(false);
-            setRefreshKey(prev => prev + 1);
+            fetchPurchaseOrders();
           }}
         />
       )}

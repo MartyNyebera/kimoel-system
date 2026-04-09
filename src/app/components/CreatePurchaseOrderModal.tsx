@@ -3,6 +3,7 @@ import { fetchApi, createPurchaseOrder } from '../api/client';
 import { Button } from './ui/button';
 import { X, Plus, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
+import { emit } from '../hooks/useAppEvents';
 
 interface LineItem {
   id: string;
@@ -187,7 +188,8 @@ export function CreatePurchaseOrderModal({ onClose, onCreated }: CreatePurchaseO
         orderType: undefined,
       };
 
-      await createPurchaseOrder(poData);
+      const result = await createPurchaseOrder(poData) as any;
+      emit('orders:created', { order: { ...poData, id: result?.id, ...result } });
       toast.success('Purchase Order created successfully!');
       onCreated();
       window.dispatchEvent(new CustomEvent('ordersUpdated'));

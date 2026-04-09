@@ -5,6 +5,7 @@ import { Button } from './ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
 import { X } from 'lucide-react';
 import { toast } from 'sonner';
+import { emit } from '../hooks/useAppEvents';
 
 interface CreateTransactionModalProps {
   onClose: () => void;
@@ -36,12 +37,23 @@ export function CreateTransactionModal({ onClose, onCreated }: CreateTransaction
     }
     try {
       setLoading(true);
-      await createTransaction({
+      const result = await createTransaction({
         poNumber: form.poNumber,
         type: form.type,
         description: form.description,
         amount: parseFloat(form.amount),
         assetId: form.assetId,
+      }) as any;
+      emit('transaction:created', {
+        transaction: {
+          id: result?.id,
+          poNumber: form.poNumber,
+          type: form.type,
+          description: form.description,
+          amount: parseFloat(form.amount),
+          assetId: form.assetId,
+          date: new Date().toISOString(),
+        }
       });
       toast.success('Transaction recorded successfully!');
       onCreated();

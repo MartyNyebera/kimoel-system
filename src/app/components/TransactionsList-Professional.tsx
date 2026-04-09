@@ -4,6 +4,7 @@ import { fetchVehicles, type Vehicle } from '../api/fleet';
 import { CreateTransactionModal } from './CreateTransactionModal';
 import { Receipt, Plus, DollarSign, Calendar, Fuel, Wrench, Package, Truck as TruckIcon, Filter, X } from 'lucide-react';
 import { toast } from 'sonner';
+import { useOn } from '../hooks/useAppEvents';
 
 interface Transaction {
   id: string;
@@ -28,6 +29,11 @@ export function TransactionsList({ isAdmin }: TransactionsListProps) {
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [filterType, setFilterType] = useState('all');
   const [filterVehicle, setFilterVehicle] = useState('all');
+
+  // Instant update: prepend new transaction without refetch
+  useOn('transaction:created', ({ transaction }) => {
+    setTransactions(prev => [transaction, ...prev]);
+  });
 
   useEffect(() => {
     Promise.all([
@@ -927,14 +933,6 @@ export function TransactionsList({ isAdmin }: TransactionsListProps) {
           onClose={() => setShowCreateModal(false)}
           onCreated={() => {
             setShowCreateModal(false);
-            // Refresh transactions
-            fetchTransactions()
-              .then(data => {
-                if (Array.isArray(data)) {
-                  setTransactions(data);
-                }
-              })
-              .catch(() => setTransactions([]));
           }}
         />
       )}
