@@ -45,8 +45,8 @@ function getAuthHeaders(): Record<string, string> {
 export async function fetchApi<T>(path: string, options?: RequestInit): Promise<T> {
   const headers = { 'Content-Type': 'application/json', ...getAuthHeaders(), ...options?.headers } as Record<string, string>;
 
-  // Only retry on Render cold-start (HTML response). Normal errors fail fast.
-  const fetchWithRetry = async (coldStartRetries = 6, delay = 3000): Promise<Response> => {
+  // Retry on Render cold-start (server returns HTML instead of JSON while waking up)
+  const fetchWithRetry = async (retries = 10, delay = 4000): Promise<{ res: Response; text: string }> => {
     const res = await fetch(`${API_BASE}${path}`, { ...options, headers });
 
     // Handle auth errors immediately (no retry)
@@ -56,36 +56,36 @@ export async function fetchApi<T>(path: string, options?: RequestInit): Promise<
         clearStoredAuth();
         window.location.reload();
       }
-      return res;
+      return { res, text: '' };
     }
 
-    // Detect Render cold-start: server returns HTML instead of JSON
-    const contentType = res.headers.get('content-type') || '';
-    if (contentType.includes('text/html') && coldStartRetries > 0) {
+    // Read body once so we can inspect it
+    const text = await res.text();
+    const trimmed = text.trimStart();
+    const isHtml = trimmed.startsWith('<!DOCTYPE') || trimmed.startsWith('<html') ||
+      (res.headers.get('content-type') || '').includes('text/html');
+
+    // Cold-start: server returned HTML — retry
+    if (isHtml && retries > 0) {
+      console.log(`[fetchApi] Cold-start detected for ${path}, retrying in ${delay}ms (${retries} left)`);
       await new Promise(resolve => setTimeout(resolve, delay));
-      return fetchWithRetry(coldStartRetries - 1, delay);
+      return fetchWithRetry(retries - 1, delay);
     }
 
-    return res;
+    return { res, text };
   };
 
-  const res = await fetchWithRetry();
+  const { res, text } = await fetchWithRetry();
 
   // Handle non-OK responses
   if (!res.ok) {
-    const err = await res.json().catch(() => ({ error: res.statusText }));
+    const err = (() => { try { return JSON.parse(text); } catch { return { error: res.statusText }; } })();
     throw new Error(`API request failed for ${path}: ${err.error || `HTTP ${res.status}`}`);
   }
 
   // Handle empty responses (like DELETE operations)
-  const text = await res.text();
   if (!text) {
     return {} as T;
-  }
-
-  // Guard against HTML that slipped through
-  if (text.trimStart().startsWith('<!DOCTYPE') || text.trimStart().startsWith('<html')) {
-    throw new Error(`Server is still waking up, please wait a moment and refresh.`);
   }
 
   return JSON.parse(text);
