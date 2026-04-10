@@ -6,6 +6,13 @@ import ErrorBoundary from '../components/ErrorBoundary';
 import { PageErrorFallback } from '../components/PageErrorFallback';
 import { emit } from '../hooks/useAppEvents';
 
+const DRIVER_API_BASE =
+  typeof window !== 'undefined' &&
+  window.location.hostname !== 'localhost' &&
+  window.location.hostname !== '127.0.0.1'
+    ? 'https://employee-po-system.onrender.com'
+    : '';
+
 // Driver-specific fetch function
 const fetchDriverApi = async (path: string, options?: RequestInit) => {
   const token = localStorage.getItem('driver_token');
@@ -17,7 +24,7 @@ const fetchDriverApi = async (path: string, options?: RequestInit) => {
   
   const fetchWithRetry = async (retries = 3, delay = 1000): Promise<Response> => {
     try {
-      const res = await fetch(`/api${path}`, { ...options, headers });
+      const res = await fetch(`${DRIVER_API_BASE}/api${path}`, { ...options, headers });
       
       // Check if status is retryable
       const shouldRetry = [408, 429, 500, 502, 503, 504].includes(res.status);
