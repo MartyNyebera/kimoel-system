@@ -115,30 +115,67 @@ export function LiveVehicleMap() {
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
+  const pushToMap = useCallback((data: DriverLocation[]) => {
+    setDrivers(Array.isArray(data) ? data : []);
+    setLastUpdated(new Date());
+    setLoading(false);
+    if (iframeRef.current?.contentWindow) {
+      iframeRef.current.contentWindow.postMessage(
+        { type: 'UPDATE_DRIVERS', drivers: data }, '*'
+      );
+    }
+  }, []);
+
   const fetchLocations = useCallback(async () => {
     try {
       const res = await fetch(`${API_BASE}/api/driver/locations/live`);
       if (!res.ok) throw new Error('fetch failed');
       const data: DriverLocation[] = await res.json();
-      setDrivers(Array.isArray(data) ? data : []);
-      setLastUpdated(new Date());
-      if (iframeRef.current?.contentWindow) {
-        iframeRef.current.contentWindow.postMessage(
-          { type: 'UPDATE_DRIVERS', drivers: data }, '*'
-        );
-      }
+      pushToMap(data);
     } catch (e) {
-      console.error('[LiveVehicleMap]', e);
-    } finally {
+      console.error('[LiveVehicleMap] poll error:', e);
       setLoading(false);
     }
-  }, []);
+  }, [pushToMap]);
 
   useEffect(() => {
+    // Initial load via REST
     fetchLocations();
-    pollRef.current = setInterval(fetchLocations, 5000);
-    return () => { if (pollRef.current) clearInterval(pollRef.current); };
-  }, [fetchLocations]);
+
+    // Connect SSE for real-time push — server sends update on every driver ping
+    let es: EventSource | null = null;
+    let fallbackInterval: ReturnType<typeof setInterval> | null = null;
+
+    const connectSSE = () => {
+      es = new EventSource(`${API_BASE}/api/driver/locations/stream`);
+
+      es.onmessage = (event) => {
+        try {
+          const data: DriverLocation[] = JSON.parse(event.data);
+          pushToMap(data);
+        } catch (e) {
+          console.error('[LiveVehicleMap] SSE parse error:', e);
+        }
+      };
+
+      es.onerror = () => {
+        console.warn('[LiveVehicleMap] SSE error, falling back to 3s polling');
+        es?.close();
+        // Fall back to polling every 3s if SSE fails
+        if (!fallbackInterval) {
+          fallbackInterval = setInterval(fetchLocations, 3000);
+        }
+      };
+    };
+
+    connectSSE();
+
+    return () => {
+      es?.close();
+      if (fallbackInterval) clearInterval(fallbackInterval);
+      if (pollRef.current) clearInterval(pollRef.current);
+    };
+  }, [fetchLocations, pushToMap]);
 
   const handleRefresh = async () => {
     setIsRefreshing(true);

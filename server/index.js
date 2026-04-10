@@ -1347,6 +1347,32 @@ function haversineMeters(lat1, lon1, lat2, lon2) {
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
+// SSE: in-memory set of connected admin clients
+const gpsSSEClients = new Set();
+
+// SSE stream endpoint — admin map connects here for real-time driver location push
+app.get('/api/driver/locations/stream', (req, res) => {
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.flushHeaders();
+
+  // Send a heartbeat every 20s to keep the connection alive
+  const heartbeat = setInterval(() => {
+    res.write(':heartbeat\n\n');
+  }, 20000);
+
+  gpsSSEClients.add(res);
+  console.log(`[GPS SSE] Client connected. Total: ${gpsSSEClients.size}`);
+
+  req.on('close', () => {
+    clearInterval(heartbeat);
+    gpsSSEClients.delete(res);
+    console.log(`[GPS SSE] Client disconnected. Total: ${gpsSSEClients.size}`);
+  });
+});
+
 // Send driver GPS location + auto-update ODO
 app.post('/api/driver/location', async (req, res) => {
   try {
@@ -1394,6 +1420,31 @@ app.post('/api/driver/location', async (req, res) => {
             ['OL-GPS-' + Date.now() + '-' + driver_id, vehicleId]
           );
         }
+      }
+    }
+
+    // Broadcast this driver's latest location to all connected SSE admin clients
+    if (gpsSSEClients.size > 0) {
+      try {
+        const liveResult = await query(
+          `SELECT DISTINCT ON (dl.driver_id)
+            dl.driver_id, dl.driver_name,
+            dl.latitude, dl.longitude, dl.speed, dl.timestamp,
+            da.vehicle_id,
+            v.unit_name as vehicle_name, v.plate_number,
+            v.current_odometer
+           FROM driver_locations dl
+           LEFT JOIN driver_accounts da ON da.id = dl.driver_id
+           LEFT JOIN vehicles v ON v.id = da.vehicle_id
+           WHERE dl.timestamp > NOW() - INTERVAL '30 minutes'
+           ORDER BY dl.driver_id, dl.timestamp DESC`
+        );
+        const payload = JSON.stringify(liveResult.rows);
+        for (const client of gpsSSEClients) {
+          client.write(`data: ${payload}\n\n`);
+        }
+      } catch (broadcastErr) {
+        console.error('[GPS SSE] Broadcast error:', broadcastErr.message);
       }
     }
 
