@@ -1,6 +1,6 @@
 // Driver Portal PWA Service Worker
 // Strategy: cache-first for app shell (HTML/CSS/JS), network-only for API calls
-const CACHE = 'driver-v1';
+const CACHE = 'driver-v2';
 const SHELL = ['/', '/driver', '/driver/login'];
 
 self.addEventListener('install', (e) => {
@@ -22,8 +22,13 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
 
+  // Only handle same-origin requests — let cross-origin (fonts, CDN, API) go straight to network
+  if (url.origin !== self.location.origin) {
+    return;
+  }
+
   // Always go to network for API calls and SSE streams
-  if (url.pathname.startsWith('/api') || e.request.headers.get('accept') === 'text/event-stream') {
+  if (url.pathname.startsWith('/api')) {
     return;
   }
 
@@ -35,12 +40,11 @@ self.addEventListener('fetch', (e) => {
     return;
   }
 
-  // For assets - cache first, then network
+  // For same-origin assets - cache first, then network
   e.respondWith(
     caches.match(e.request).then(cached => {
       if (cached) return cached;
       return fetch(e.request).then(res => {
-        // Cache successful GET responses for static assets
         if (res.ok && e.request.method === 'GET') {
           const clone = res.clone();
           caches.open(CACHE).then(c => c.put(e.request, clone));
