@@ -7,7 +7,7 @@
  *   emit('inventory:created', newItem);
  *   on('inventory:created', (item) => setInventory(prev => [item, ...prev]));
  */
-import { useEffect, useCallback } from 'react';
+import { useEffect, useRef, useCallback } from 'react';
 
 export type AppEventMap = {
   'inventory:created': { item: any };
@@ -70,10 +70,12 @@ export function useOn<T extends AppEventName>(
   name: T,
   handler: (payload: AppEventPayload<T>) => void
 ) {
+  const handlerRef = useRef(handler);
+  handlerRef.current = handler;
+
   useEffect(() => {
-    const listener = (e: Event) => handler((e as CustomEvent).detail);
+    const listener = (e: Event) => handlerRef.current((e as CustomEvent).detail);
     window.addEventListener(`${BUS_PREFIX}${name}`, listener);
     return () => window.removeEventListener(`${BUS_PREFIX}${name}`, listener);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [name]);
 }
