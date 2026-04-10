@@ -1,13 +1,15 @@
 {
-  "name": "Kimoel Driver Portal",
+  "name": "Kimoel Driver",
   "short_name": "KM Driver",
-  "description": "Driver portal for delivery management",
-  "start_url": "/driver/login",
+  "description": "Kimoel driver portal — deliveries, GPS tracking and chat",
+  "start_url": "/driver",
   "display": "standalone",
-  "background_color": "#f8fafc",
+  "background_color": "#0f172a",
   "theme_color": "#0f172a",
-  "orientation": "portrait",
+  "orientation": "portrait-primary",
   "scope": "/driver",
+  "lang": "en",
+  "categories": ["logistics", "productivity"],
   "icons": [
     {
       "src": "/kimoel-logo.png",
@@ -26,6 +28,13 @@
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "My Deliveries",
+      "url": "/driver",
+      "description": "View assigned deliveries"
     }
   ],
   "prefer_related_applications": false

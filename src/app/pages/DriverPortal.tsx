@@ -79,7 +79,7 @@ export function DriverPortal() {
   const [isMessagesLoading, setIsMessagesLoading] = useState(false);
   const [isStatusUpdating, setIsStatusUpdating] = useState<string | null>(null);
   const [isSendingMessage, setIsSendingMessage] = useState(false);
-  const gpsIntervalRef = useRef<any>(null);
+  const gpsWatchRef = useRef<number | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -110,8 +110,8 @@ export function DriverPortal() {
     return () => {
       clearInterval(msgInterval);
       clearInterval(odoInterval);
-      if (gpsIntervalRef.current) {
-        clearInterval(gpsIntervalRef.current);
+      if (gpsWatchRef.current !== null) {
+        navigator.geolocation.clearWatch(gpsWatchRef.current);
       }
     };
   }, []);
@@ -141,39 +141,43 @@ export function DriverPortal() {
       return;
     }
     setGpsActive(true);
-    const sendLocation = () => {
-      navigator.geolocation.getCurrentPosition(
-        async (pos) => {
-          setCurrentSpeed(pos.coords.speed ? Math.round(pos.coords.speed * 3.6) : 0);
-          try {
-            await fetchDriverApi('/driver/location', {
-              method: 'POST',
-              body: JSON.stringify({
-                driver_id: driverData.id,
-                driver_name: driverData.full_name,
-                latitude: pos.coords.latitude,
-                longitude: pos.coords.longitude,
-                accuracy: pos.coords.accuracy,
-                speed: pos.coords.speed || 0,
-                heading: pos.coords.heading || 0
-              })
-            });
-          } catch (error) {
-            console.error('Failed to send GPS location:', error);
-          }
-        },
-        () => {},
-        { enableHighAccuracy: true, timeout: 15000, maximumAge: 5000 }
-      );
-    };
-    sendLocation();
-    gpsIntervalRef.current = setInterval(sendLocation, 3000);
+    // watchPosition: browser fires callback only when position changes — saves mobile data vs setInterval
+    const watchId = navigator.geolocation.watchPosition(
+      async (pos) => {
+        const kmh = pos.coords.speed != null ? Math.round(pos.coords.speed * 3.6) : 0;
+        setCurrentSpeed(kmh);
+        try {
+          // Send only essential fields to reduce payload size
+          await fetchDriverApi('/driver/location', {
+            method: 'POST',
+            body: JSON.stringify({
+              driver_id: driverData.id,
+              driver_name: driverData.full_name,
+              latitude: pos.coords.latitude,
+              longitude: pos.coords.longitude,
+              accuracy: Math.round(pos.coords.accuracy),
+              speed: pos.coords.speed ?? 0,
+              heading: pos.coords.heading ?? 0
+            })
+          });
+        } catch (error) {
+          console.error('Failed to send GPS location:', error);
+        }
+      },
+      (err) => console.error('GPS error:', err.message),
+      {
+        enableHighAccuracy: true,
+        timeout: 10000,
+        maximumAge: 2000   // use cached position up to 2s old — reduces GPS hardware wake-ups
+      }
+    );
+    gpsWatchRef.current = watchId;
   };
 
   const stopGPS = () => {
-    if (gpsIntervalRef.current) {
-      clearInterval(gpsIntervalRef.current);
-      gpsIntervalRef.current = null;
+    if (gpsWatchRef.current !== null) {
+      navigator.geolocation.clearWatch(gpsWatchRef.current);
+      gpsWatchRef.current = null;
     }
     setGpsActive(false);
     setCurrentSpeed(null);
@@ -293,7 +297,7 @@ export function DriverPortal() {
     
     try {
       const token = localStorage.getItem('driver_token');
-      await fetch('/api/driver/messages/upload', {
+      await fetch(`${DRIVER_API_BASE}/api/driver/messages/upload`, {
         method: 'POST',
         headers: { ...(token && { Authorization: `Bearer ${token}` }) },
         body: formData
@@ -305,8 +309,8 @@ export function DriverPortal() {
   };
 
   const handleLogout = () => {
-    if (gpsIntervalRef.current) {
-      clearInterval(gpsIntervalRef.current);
+    if (gpsWatchRef.current !== null) {
+      navigator.geolocation.clearWatch(gpsWatchRef.current);
     }
     localStorage.removeItem('driver_session');
     localStorage.removeItem('driver_token');
@@ -315,58 +319,36 @@ export function DriverPortal() {
 
   return (
     <ErrorBoundary fallback={<PageErrorFallback />}>
-      <div className="min-h-screen bg-gray-50">
-        {/* Header */}
-        <div className="bg-slate-900 text-white px-4 py-3 flex items-center justify-between sticky top-0 z-40">
+      {/* Full-screen mobile layout with safe areas for iOS notch + home bar */}
+      <div className="flex flex-col bg-slate-50"
+        style={{ height: '100dvh', paddingTop: 'env(safe-area-inset-top)', paddingBottom: 'env(safe-area-inset-bottom)' }}>
+
+        {/* Header — sticky top */}
+        <div className="bg-slate-900 text-white px-4 flex items-center justify-between flex-shrink-0"
+          style={{ paddingTop: 'max(12px, env(safe-area-inset-top))', paddingBottom: '12px' }}>
           <div>
-            <p className="text-xs text-slate-400">KIMOEL DRIVER PORTAL</p>
-            <p className="font-semibold text-sm">{driver?.full_name}</p>
+            <p className="text-xs text-slate-400 font-medium tracking-wider uppercase">Kimoel Driver</p>
+            <p className="font-bold text-base leading-tight">{driver?.full_name || '...'}</p>
           </div>
           <div className="flex items-center gap-3">
             {gpsActive && (
-              <div className="flex items-center gap-1">
+              <div className="flex items-center gap-1.5 bg-green-500/20 px-2.5 py-1 rounded-full">
                 <div className="w-2 h-2 bg-green-400 rounded-full animate-pulse" />
-                <span className="text-xs text-green-400">GPS Live</span>
+                <span className="text-xs font-semibold text-green-400">GPS ON</span>
+                {currentSpeed !== null && (
+                  <span className="text-xs font-bold text-green-300">{currentSpeed} km/h</span>
+                )}
               </div>
             )}
-            <button onClick={handleLogout}
-            className="p-2 rounded-lg hover:bg-slate-700">
-            <LogOut className="size-5" />
-          </button>
+            <button onClick={handleLogout} className="w-9 h-9 flex items-center justify-center rounded-full hover:bg-slate-700 active:bg-slate-600">
+              <LogOut className="w-5 h-5" />
+            </button>
           </div>
         </div>
 
-      {/* Nav */}
-      <div className="bg-white border-b border-slate-200 px-4 flex">
-        {[
-          { id: 'deliveries', label: 'Deliveries', icon: Truck },
-          { id: 'tracking', label: 'Tracking', icon: Navigation },
-          { id: 'chat', label: 'Chat', icon: MessageSquare, badge: unreadMessages },
-        ].map(tab => (
-          <button key={tab.id}
-            onClick={() => setView(tab.id as DriverView)}
-            className={`flex items-center gap-1.5 px-3 py-3 text-sm font-medium border-b-2 transition-colors relative
-              ${view === tab.id
-                ? 'border-blue-600 text-blue-600'
-                : 'border-transparent text-slate-500'
-              }`}
-          >
-            <tab.icon className="size-4" />
-            {tab.label}
-            {tab.badge && tab.badge > 0 && (
-              <span className="absolute top-1 
-                right-0 bg-red-500 text-white 
-                text-xs rounded-full w-4 h-4 
-                flex items-center justify-center">
-                {tab.badge}
-              </span>
-            )}
-          </button>
-        ))}
-      </div>
-
-      {/* Content */}
-      <div className="flex-1 overflow-auto">
+        {/* Scrollable content area */}
+        <div className="flex-1 overflow-y-auto overscroll-contain"
+          style={{ WebkitOverflowScrolling: 'touch' } as React.CSSProperties}>
 
         {/* TRACKING VIEW */}
         {view === 'tracking' && (
@@ -422,7 +404,7 @@ export function DriverPortal() {
                       <span className="ml-auto text-sm font-bold text-green-700">{currentSpeed} km/h</span>
                     )}
                   </div>
-                  <p className="text-xs text-slate-400 text-center">Sending location every 15 seconds</p>
+                  <p className="text-xs text-slate-400 text-center">Location updates sent in real-time</p>
                   <button
                     onClick={stopGPS}
                     className="w-full py-3 bg-red-600 text-white font-semibold rounded-xl flex items-center justify-center gap-2"
@@ -454,7 +436,7 @@ export function DriverPortal() {
             {/* Info */}
             <div className="bg-blue-50 rounded-xl p-4">
               <p className="text-xs font-semibold text-blue-800 mb-1">How it works</p>
-              <p className="text-xs text-blue-700">Your GPS location is sent to admin every 15 seconds. Distance is automatically calculated and added to your vehicle's odometer.</p>
+              <p className="text-xs text-blue-700">Your GPS location is sent to admin in real-time. Distance is automatically calculated and added to your vehicle's odometer. Only sends when you move to save mobile data.</p>
             </div>
           </div>
         )}
@@ -542,8 +524,7 @@ export function DriverPortal() {
 
         {/* CHAT VIEW */}
         {view === 'chat' && (
-          <div className="flex flex-col h-full"
-            style={{ height: 'calc(100vh - 120px)'}}>
+          <div className="flex flex-col" style={{ height: '100%' }}>
             {/* Messages */}
             <div className="flex-1 overflow-y-auto 
               p-4 space-y-3">
@@ -666,8 +647,33 @@ export function DriverPortal() {
             </div>
           </div>
         )}
+        </div>{/* end scrollable content */}
+
+        {/* Bottom Navigation Bar — thumb-friendly, safe area aware */}
+        <div className="flex-shrink-0 bg-white border-t border-slate-200 flex"
+          style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}>
+          {[
+            { id: 'deliveries', label: 'Deliveries', icon: Truck },
+            { id: 'tracking',   label: 'Tracking',   icon: Navigation },
+            { id: 'chat',       label: 'Chat',        icon: MessageSquare, badge: unreadMessages },
+          ].map(tab => (
+            <button
+              key={tab.id}
+              onClick={() => setView(tab.id as DriverView)}
+              className={`flex-1 flex flex-col items-center justify-center py-3 gap-1 relative transition-colors
+                ${view === tab.id ? 'text-blue-600' : 'text-slate-400'}`}
+            >
+              <tab.icon className="w-6 h-6" />
+              <span className="text-xs font-medium">{tab.label}</span>
+              {tab.badge != null && tab.badge > 0 && (
+                <span className="absolute top-2 right-1/4 translate-x-2 bg-red-500 text-white text-xs rounded-full w-5 h-5 flex items-center justify-center font-bold">
+                  {tab.badge > 9 ? '9+' : tab.badge}
+                </span>
+              )}
+            </button>
+          ))}
+        </div>
       </div>
-    </div>
     </ErrorBoundary>
   );
 }
