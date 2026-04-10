@@ -45,49 +45,33 @@ function getAuthHeaders(): Record<string, string> {
 export async function fetchApi<T>(path: string, options?: RequestInit): Promise<T> {
   const headers = { 'Content-Type': 'application/json', ...getAuthHeaders(), ...options?.headers } as Record<string, string>;
 
-  // Render free tier can take up to 60s to cold-start — retry up to 8 times
-  const fetchWithRetry = async (retries = 8, delay = 2000): Promise<Response> => {
-    try {
-      const res = await fetch(`${API_BASE}${path}`, { ...options, headers });
+  // Only retry on Render cold-start (HTML response). Normal errors fail fast.
+  const fetchWithRetry = async (coldStartRetries = 6, delay = 3000): Promise<Response> => {
+    const res = await fetch(`${API_BASE}${path}`, { ...options, headers });
 
-      // Handle auth errors immediately (no retry)
-      if (res.status === 401) {
-        const isAuthEndpoint = path.startsWith('/api/auth/');
-        if (headers.Authorization && !isAuthEndpoint) {
-          clearStoredAuth();
-          window.location.reload();
-        }
-        return res;
+    // Handle auth errors immediately (no retry)
+    if (res.status === 401) {
+      const isAuthEndpoint = path.startsWith('/api/auth/');
+      if (headers.Authorization && !isAuthEndpoint) {
+        clearStoredAuth();
+        window.location.reload();
       }
-
-      // Detect Render cold-start: server returns HTML instead of JSON
-      const contentType = res.headers.get('content-type') || '';
-      if (contentType.includes('text/html') && retries > 0) {
-        await new Promise(resolve => setTimeout(resolve, delay));
-        return fetchWithRetry(retries - 1, Math.min(delay * 1.5, 8000));
-      }
-
-      // Check if status is retryable
-      const shouldRetry = [408, 429, 500, 502, 503, 504].includes(res.status);
-      if (!res.ok && shouldRetry && retries > 0) {
-        await new Promise(resolve => setTimeout(resolve, delay));
-        return fetchWithRetry(retries - 1, Math.min(delay * 2, 8000));
-      }
-
       return res;
-    } catch (error) {
-      // Network errors - retry
-      if (retries > 0) {
-        await new Promise(resolve => setTimeout(resolve, delay));
-        return fetchWithRetry(retries - 1, Math.min(delay * 2, 8000));
-      }
-      throw error;
     }
+
+    // Detect Render cold-start: server returns HTML instead of JSON
+    const contentType = res.headers.get('content-type') || '';
+    if (contentType.includes('text/html') && coldStartRetries > 0) {
+      await new Promise(resolve => setTimeout(resolve, delay));
+      return fetchWithRetry(coldStartRetries - 1, delay);
+    }
+
+    return res;
   };
 
   const res = await fetchWithRetry();
 
-  // Handle non-retryable errors
+  // Handle non-OK responses
   if (!res.ok) {
     const err = await res.json().catch(() => ({ error: res.statusText }));
     throw new Error(`API request failed for ${path}: ${err.error || `HTTP ${res.status}`}`);
@@ -99,9 +83,9 @@ export async function fetchApi<T>(path: string, options?: RequestInit): Promise<
     return {} as T;
   }
 
-  // Guard against HTML responses that slipped through (Render cold start edge case)
+  // Guard against HTML that slipped through
   if (text.trimStart().startsWith('<!DOCTYPE') || text.trimStart().startsWith('<html')) {
-    throw new Error(`Server returned HTML instead of JSON for ${path} — server may be waking up, please retry.`);
+    throw new Error(`Server is still waking up, please wait a moment and refresh.`);
   }
 
   return JSON.parse(text);
