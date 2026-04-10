@@ -166,9 +166,13 @@ export function AdminDashboard({ userName, isSuperAdmin, onLogout }: AdminDashbo
     }
   };
 
-  // Keep all views mounted — only toggle visibility to avoid refetch on tab switch
-  const show = (view: View) => ({ style: { display: currentView === view ? 'contents' : 'none' } });
-  const showFleet = { style: { display: (currentView === 'fleet' || currentView === 'pms') ? 'contents' : 'none' } };
+  // Lazy mount: only render a view after it's been visited, then keep it mounted
+  const [visited, setVisited] = useState<Set<View>>(new Set(['home']));
+  useEffect(() => {
+    setVisited(prev => new Set([...prev, currentView]));
+  }, [currentView]);
+  const show = (view: View) => ({ style: { display: currentView === view ? 'block' : 'none' } });
+  const showFleet = { style: { display: (currentView === 'fleet' || currentView === 'pms') ? 'block' : 'none' } };
 
   return (
     <ErrorBoundary fallback={<PageErrorFallback />}>
@@ -660,32 +664,32 @@ export function AdminDashboard({ userName, isSuperAdmin, onLogout }: AdminDashbo
           </div>
         </header>
 
-        {/* Content Area — all views stay mounted, visibility toggled to avoid refetch */}
+        {/* Content Area — lazy mount: only render after first visit, then keep mounted */}
         <div className={`flex-1 ${currentView === 'gps' ? 'overflow-hidden flex flex-col' : 'overflow-auto'}`}>
-          <div {...show('home')}><BusinessOverview isAdmin={true} /></div>
-          <div {...show('orders')}><SalesOrdersList isAdmin={true} /></div>
-          <div {...show('purchase-orders')}><PurchaseOrderList isAdmin={true} /></div>
-          <div {...show('transactions')}><TransactionsList isAdmin={true} /></div>
-          <div {...show('inventory')}><InventoryList isAdmin={true} /></div>
-          <div {...show('material-requests')}><MaterialRequests /></div>
-          <div {...show('request-form')}><MaterialRequests /></div>
-          <div {...show('drivers')}><DriversList isAdmin={true} /></div>
-          <div {...show('deliveries')}><DeliveriesList isAdmin={true} /></div>
-          <div {...show('miscellaneous')}><MiscellaneousManagement /></div>
-          <div {...show('gps')}><LiveVehicleMap /></div>
-          <div {...show('delivery-management')} className="p-6"><DeliveryManagement /></div>
-          <div {...show('driver-vehicles')} className="p-6"><DriverVehicleAssignment /></div>
-          <div {...show('employee-approvals')}><EmployeeApprovals onApprove={handleApproveEmployee} onReject={handleRejectEmployee} userName={userName} /></div>
-          <div {...show('driver-approvals')}><DriverApprovals onApprove={handleApproveDriver} onReject={handleRejectDriver} userName={userName} /></div>
-          {isSuperAdmin && <div {...show('requests')}><AdminRequests onApprove={handleApprove} onReject={handleReject} /></div>}
-          <div {...showFleet}>
+          {visited.has('home') && <div {...show('home')}><BusinessOverview isAdmin={true} /></div>}
+          {visited.has('orders') && <div {...show('orders')}><SalesOrdersList isAdmin={true} /></div>}
+          {visited.has('purchase-orders') && <div {...show('purchase-orders')}><PurchaseOrderList isAdmin={true} /></div>}
+          {visited.has('transactions') && <div {...show('transactions')}><TransactionsList isAdmin={true} /></div>}
+          {visited.has('inventory') && <div {...show('inventory')}><InventoryList isAdmin={true} /></div>}
+          {visited.has('material-requests') && <div {...show('material-requests')}><MaterialRequests /></div>}
+          {visited.has('request-form') && <div {...show('request-form')}><MaterialRequests /></div>}
+          {visited.has('drivers') && <div {...show('drivers')}><DriversList isAdmin={true} /></div>}
+          {visited.has('deliveries') && <div {...show('deliveries')}><DeliveriesList isAdmin={true} /></div>}
+          {visited.has('miscellaneous') && <div {...show('miscellaneous')}><MiscellaneousManagement /></div>}
+          {visited.has('gps') && <div {...show('gps')}><LiveVehicleMap /></div>}
+          {visited.has('delivery-management') && <div {...show('delivery-management')} className="p-6"><DeliveryManagement /></div>}
+          {visited.has('driver-vehicles') && <div {...show('driver-vehicles')} className="p-6"><DriverVehicleAssignment /></div>}
+          {visited.has('employee-approvals') && <div {...show('employee-approvals')}><EmployeeApprovals onApprove={handleApproveEmployee} onReject={handleRejectEmployee} userName={userName} /></div>}
+          {visited.has('driver-approvals') && <div {...show('driver-approvals')}><DriverApprovals onApprove={handleApproveDriver} onReject={handleRejectDriver} userName={userName} /></div>}
+          {isSuperAdmin && visited.has('requests') && <div {...show('requests')}><AdminRequests onApprove={handleApprove} onReject={handleReject} /></div>}
+          {(visited.has('fleet') || visited.has('pms')) && <div {...showFleet}>
             {selectedVehicleId
               ? <VehicleDetails vehicleId={selectedVehicleId} onBack={() => setSelectedVehicleId(null)} />
               : currentView === 'pms'
                 ? <PMSReminders onSelectVehicle={(id) => { setSelectedVehicleId(id); setCurrentView('fleet'); }} />
                 : <FleetList onSelectVehicle={(id) => setSelectedVehicleId(id)} />
             }
-          </div>
+          </div>}
         </div>
       </div>
     </div>
