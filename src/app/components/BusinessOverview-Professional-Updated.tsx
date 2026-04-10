@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useOn } from '../hooks/useAppEvents';
 import { 
   ShoppingCart, 
   FileText, 
@@ -90,35 +91,13 @@ export function BusinessOverview({ isAdmin }: BusinessOverviewProps) {
     loadData();
   }, []);
 
-  // Listen for order updates and refresh data
-  useEffect(() => {
-    const handleOrderUpdate = () => {
-      setRefreshKey(prev => prev + 1);
-      loadData();
-    };
-
-    const handleOrderCreated = () => {
-      setRefreshKey(prev => prev + 1);
-      loadData();
-    };
-
-    const handleOrderDeleted = () => {
-      setRefreshKey(prev => prev + 1);
-      loadData();
-    };
-
-    // Add listeners
-    window.addEventListener('salesOrderUpdated', handleOrderUpdate);
-    window.addEventListener('salesOrderCreated', handleOrderCreated);
-    window.addEventListener('salesOrderDeleted', handleOrderDeleted);
-
-    // Cleanup
-    return () => {
-      window.removeEventListener('salesOrderUpdated', handleOrderUpdate);
-      window.removeEventListener('salesOrderCreated', handleOrderCreated);
-      window.removeEventListener('salesOrderDeleted', handleOrderDeleted);
-    };
-  }, [loadData]); // ✅ ADD loadData as dependency
+  // Instant state updates via event bus — no full refetch needed
+  useOn('sales:created', ({ order }) => setSalesOrders(prev => prev.some(o => o.id === order.id) ? prev : [order, ...prev]));
+  useOn('sales:updated', ({ order }) => setSalesOrders(prev => prev.map(o => o.id === order.id ? { ...o, ...order } : o)));
+  useOn('sales:deleted', ({ id }) => setSalesOrders(prev => prev.filter(o => o.id !== id)));
+  useOn('orders:created', ({ order }) => setPurchaseOrders(prev => prev.some(p => p.id === order.id) ? prev : [order, ...prev]));
+  useOn('orders:updated', ({ order }) => setPurchaseOrders(prev => prev.map(p => p.id === order.id ? { ...p, ...order } : p)));
+  useOn('orders:deleted', ({ id }) => setPurchaseOrders(prev => prev.filter(p => p.id !== id)));
 
   const metrics = useMemo(() => {
     const paidOrders = salesOrders.filter(isOrderPaid);
