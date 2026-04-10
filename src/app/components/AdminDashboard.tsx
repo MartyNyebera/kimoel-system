@@ -166,92 +166,9 @@ export function AdminDashboard({ userName, isSuperAdmin, onLogout }: AdminDashbo
     }
   };
 
-  const renderContent = () => {
-    if (currentView === 'home') {
-      return <BusinessOverview isAdmin={true} />;
-    }
-    
-    if (currentView === 'orders') {
-      return <SalesOrdersList isAdmin={true} />;
-    }
-    
-    if (currentView === 'transactions') {
-      return <TransactionsList isAdmin={true} />;
-    }
-
-    if (currentView === 'gps') {
-      return <LiveVehicleMap />;
-    }
-
-    if (currentView === 'fleet') {
-      if (selectedVehicleId) {
-        return <VehicleDetails vehicleId={selectedVehicleId} onBack={() => setSelectedVehicleId(null)} />;
-      }
-      return <FleetList onSelectVehicle={(id) => setSelectedVehicleId(id)} />;
-    }
-
-    if (currentView === 'pms') {
-      return <PMSReminders onSelectVehicle={(id) => { setSelectedVehicleId(id); setCurrentView('fleet'); }} />;
-    }
-
-    if (currentView === 'purchase-orders') {
-      return <PurchaseOrderList isAdmin={true} />;
-    }
-
-    if (currentView === 'inventory') {
-      return <InventoryList isAdmin={true} />;
-    }
-
-    if (currentView === 'material-requests') {
-      return <MaterialRequests />;
-    }
-
-    if (currentView === 'drivers') {
-      return <DriversList isAdmin={true} />;
-    }
-
-    if (currentView === 'deliveries') {
-      return <DeliveriesList isAdmin={true} />;
-    }
-
-    if (currentView === 'employee-approvals') {
-      return <EmployeeApprovals onApprove={handleApproveEmployee} onReject={handleRejectEmployee} userName={userName} />;
-    }
-
-    if (currentView === 'driver-approvals') {
-      return <DriverApprovals onApprove={handleApproveDriver} onReject={handleRejectDriver} userName={userName} />;
-    }
-
-    if (currentView === 'driver-vehicles') {
-      return (
-        <div className="p-6">
-          <DriverVehicleAssignment />
-        </div>
-      );
-    }
-
-    if (currentView === 'delivery-management') {
-      return (
-        <div className="p-6">
-          <DeliveryManagement />
-        </div>
-      );
-    }
-
-    if (currentView === 'miscellaneous') {
-      return <MiscellaneousManagement />;
-    }
-
-    if (currentView === 'request-form') {
-      return <MaterialRequests />;
-    }
-
-    if (currentView === 'requests' && isSuperAdmin) {
-      return <AdminRequests onApprove={handleApprove} onReject={handleReject} />;
-    }
-
-    return <div>View not found</div>;
-  };
+  // Keep all views mounted — only toggle visibility to avoid refetch on tab switch
+  const show = (view: View) => ({ style: { display: currentView === view ? 'contents' : 'none' } });
+  const showFleet = { style: { display: (currentView === 'fleet' || currentView === 'pms') ? 'contents' : 'none' } };
 
   return (
     <ErrorBoundary fallback={<PageErrorFallback />}>
@@ -743,9 +660,32 @@ export function AdminDashboard({ userName, isSuperAdmin, onLogout }: AdminDashbo
           </div>
         </header>
 
-        {/* Content Area */}
+        {/* Content Area — all views stay mounted, visibility toggled to avoid refetch */}
         <div className={`flex-1 ${currentView === 'gps' ? 'overflow-hidden flex flex-col' : 'overflow-auto'}`}>
-          {renderContent()}
+          <div {...show('home')}><BusinessOverview isAdmin={true} /></div>
+          <div {...show('orders')}><SalesOrdersList isAdmin={true} /></div>
+          <div {...show('purchase-orders')}><PurchaseOrderList isAdmin={true} /></div>
+          <div {...show('transactions')}><TransactionsList isAdmin={true} /></div>
+          <div {...show('inventory')}><InventoryList isAdmin={true} /></div>
+          <div {...show('material-requests')}><MaterialRequests /></div>
+          <div {...show('request-form')}><MaterialRequests /></div>
+          <div {...show('drivers')}><DriversList isAdmin={true} /></div>
+          <div {...show('deliveries')}><DeliveriesList isAdmin={true} /></div>
+          <div {...show('miscellaneous')}><MiscellaneousManagement /></div>
+          <div {...show('gps')}><LiveVehicleMap /></div>
+          <div {...show('delivery-management')} className="p-6"><DeliveryManagement /></div>
+          <div {...show('driver-vehicles')} className="p-6"><DriverVehicleAssignment /></div>
+          <div {...show('employee-approvals')}><EmployeeApprovals onApprove={handleApproveEmployee} onReject={handleRejectEmployee} userName={userName} /></div>
+          <div {...show('driver-approvals')}><DriverApprovals onApprove={handleApproveDriver} onReject={handleRejectDriver} userName={userName} /></div>
+          {isSuperAdmin && <div {...show('requests')}><AdminRequests onApprove={handleApprove} onReject={handleReject} /></div>}
+          <div {...showFleet}>
+            {selectedVehicleId
+              ? <VehicleDetails vehicleId={selectedVehicleId} onBack={() => setSelectedVehicleId(null)} />
+              : currentView === 'pms'
+                ? <PMSReminders onSelectVehicle={(id) => { setSelectedVehicleId(id); setCurrentView('fleet'); }} />
+                : <FleetList onSelectVehicle={(id) => setSelectedVehicleId(id)} />
+            }
+          </div>
         </div>
       </div>
     </div>
