@@ -358,7 +358,7 @@ export function DeliveryManagement() {
                                 vehicle_id: d?.vehicle_id || form.vehicle_id,
                               });
                             }}
-                            className="w-full pl-10 pr-4 py-2 appearance-none text-sm border border-gray-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                            className="w-full pl-10 pr-10 py-2 appearance-none text-sm border border-gray-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                           >
                             <option value="">— Select Driver —</option>
                             {drivers.map(d => (
@@ -383,7 +383,7 @@ export function DeliveryManagement() {
                           <select
                             value={form.vehicle_id}
                             onChange={e => setForm(so.id, { vehicle_id: e.target.value })}
-                            className="w-full pl-10 pr-4 py-2 appearance-none text-sm border border-gray-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                            className="w-full pl-10 pr-10 py-2 appearance-none text-sm border border-gray-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                           >
                             <option value="">— Select Vehicle —</option>
                             {vehicles.map(v => (
