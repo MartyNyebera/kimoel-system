@@ -45,7 +45,8 @@ function getAuthHeaders(): Record<string, string> {
 export async function fetchApi<T>(path: string, options?: RequestInit): Promise<T> {
   const headers = { 'Content-Type': 'application/json', ...getAuthHeaders(), ...options?.headers } as Record<string, string>;
 
-  const fetchWithRetry = async (retries = 5, delay = 1500): Promise<Response> => {
+  // Render free tier can take up to 60s to cold-start — retry up to 8 times
+  const fetchWithRetry = async (retries = 8, delay = 2000): Promise<Response> => {
     try {
       const res = await fetch(`${API_BASE}${path}`, { ...options, headers });
 
@@ -63,14 +64,14 @@ export async function fetchApi<T>(path: string, options?: RequestInit): Promise<
       const contentType = res.headers.get('content-type') || '';
       if (contentType.includes('text/html') && retries > 0) {
         await new Promise(resolve => setTimeout(resolve, delay));
-        return fetchWithRetry(retries - 1, delay * 1.5);
+        return fetchWithRetry(retries - 1, Math.min(delay * 1.5, 8000));
       }
 
       // Check if status is retryable
       const shouldRetry = [408, 429, 500, 502, 503, 504].includes(res.status);
       if (!res.ok && shouldRetry && retries > 0) {
         await new Promise(resolve => setTimeout(resolve, delay));
-        return fetchWithRetry(retries - 1, delay * 2);
+        return fetchWithRetry(retries - 1, Math.min(delay * 2, 8000));
       }
 
       return res;
@@ -78,7 +79,7 @@ export async function fetchApi<T>(path: string, options?: RequestInit): Promise<
       // Network errors - retry
       if (retries > 0) {
         await new Promise(resolve => setTimeout(resolve, delay));
-        return fetchWithRetry(retries - 1, delay * 2);
+        return fetchWithRetry(retries - 1, Math.min(delay * 2, 8000));
       }
       throw error;
     }
