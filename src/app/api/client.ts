@@ -45,9 +45,14 @@ function getAuthHeaders(): Record<string, string> {
 export async function fetchApi<T>(path: string, options?: RequestInit): Promise<T> {
   const headers = { 'Content-Type': 'application/json', ...getAuthHeaders(), ...options?.headers } as Record<string, string>;
 
+  // All backend routes are served under /api. Normalize bare paths (e.g. '/inventory')
+  // to '/api/inventory' so they reach the backend instead of falling through to the SPA
+  // (which returns index.html and breaks JSON parsing). Paths already under /api are left as-is.
+  const apiPath = path.startsWith('/api/') || path === '/api' ? path : `/api${path}`;
+
   // Retry on Render cold-start (server returns HTML instead of JSON while waking up)
   const fetchWithRetry = async (retries = 10, delay = 4000): Promise<{ res: Response; text: string }> => {
-    const res = await fetch(`${API_BASE}${path}`, { ...options, headers });
+    const res = await fetch(`${API_BASE}${apiPath}`, { ...options, headers });
 
     // Handle auth errors immediately (no retry)
     if (res.status === 401) {

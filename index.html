@@ -112,16 +112,20 @@
   <body>
     <div id="root"></div>
     
-    <!-- Service Worker Registration for PWA -->
+    <!-- Service Worker intentionally DISABLED -->
+    <!-- A stale sw.js was intercepting /api calls and breaking page loads in Chrome.
+         Instead of registering, proactively unregister any previously-installed SW and
+         clear its caches so existing browsers self-heal on the next load. -->
     <script>
       if ('serviceWorker' in navigator) {
-        window.addEventListener('load', () => {
-          navigator.serviceWorker.register('/sw.js')
-            .then(reg => console.log('[SW] registered', reg.scope))
-            .catch(err => console.log('[SW] registration failed', err));
-        });
+        navigator.serviceWorker.getRegistrations()
+          .then(regs => regs.forEach(r => r.unregister()))
+          .catch(() => {});
+        if (window.caches) {
+          caches.keys().then(keys => keys.forEach(k => caches.delete(k))).catch(() => {});
+        }
       }
-      
+
       // PWA Install Prompt
       let deferredPrompt;
       window.addEventListener('beforeinstallprompt', (e) => {

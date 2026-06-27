@@ -157,17 +157,20 @@ app.use((req, res, next) => {
     return next();
   }
 
-  // Cache fleet/vehicle data for 60 seconds
-  if (req.path.includes('/fleet') || 
+  // Fleet/vehicle data: never cache — it is user-edited CRUD and must reflect
+  // adds/edits/deletes immediately (was max-age=60, which showed stale data).
+  if (req.path.includes('/fleet') ||
       req.path.includes('/vehicle')) {
-    res.setHeader('Cache-Control', 
-      'private, max-age=60, stale-while-revalidate=30');
+    res.setHeader('Cache-Control',
+      'no-store, no-cache, must-revalidate');
     return next();
   }
 
-  // Cache general data (orders, inventory) for 30 seconds
-  res.setHeader('Cache-Control', 
-    'private, max-age=30, stale-while-revalidate=15');
+  // General business data (purchase/sales orders, inventory, transactions, etc.):
+  // never cache. These are CRUD lists; HTTP caching made adds/deletes not show up
+  // on reload for ~30s (was max-age=30, stale-while-revalidate=15).
+  res.setHeader('Cache-Control',
+    'no-store, no-cache, must-revalidate');
   next();
 });
 
@@ -233,23 +236,7 @@ app.get('/health/env', (req, res) => {
   res.json(envStatus);
 });
 
-// Super admin status check (protected)
-app.get('/health/super-admin-status', async (req, res) => {
-  try {
-    const result = await query('SELECT email, is_super_admin FROM users WHERE is_super_admin = true');
-    const superAdmins = result.rows.map(row => ({
-      email: row.email,
-      is_super_admin: row.is_super_admin
-    }));
-    
-    res.json({
-      count: superAdmins.length,
-      admins: superAdmins
-    });
-  } catch (error) {
-    res.status(500).json({ error: 'Failed to check admin status' });
-  }
-});
+// [removed] GET /health/super-admin-status — publicly leaked super-admin emails (pilot security fix)
 
 // Email test endpoint (protected)
 app.post('/health/test-email', async (req, res) => {
@@ -272,104 +259,11 @@ app.post('/health/test-email', async (req, res) => {
   }
 });
 
-// Protected auth debug endpoint (admin only)
-app.get('/health/auth-debug', async (req, res) => {
-  try {
-    const { query } = await import('./db.js');
-    const email = req.query.email;
-    
-    if (!email) {
-      return res.status(400).json({ error: 'Email parameter required' });
-    }
-    
-    const result = await query(
-      'SELECT email, name, role, is_super_admin, created_at FROM users WHERE LOWER(email) = LOWER($1)',
-      [email]
-    );
-    
-    if (result.rows.length === 0) {
-      return res.json({
-        email: email.toLowerCase(),
-        exists: false,
-        message: 'User not found in database'
-      });
-    }
-    
-    const user = result.rows[0];
-    res.json({
-      email: user.email,
-      exists: true,
-      name: user.name,
-      role: user.role,
-      is_super_admin: user.is_super_admin,
-      created_at: user.created_at,
-      can_login: true // Super admins can always login
-    });
-  } catch (error) {
-    console.error('Auth debug endpoint failed:', error);
-    res.status(500).json({ error: error.message });
-  }
-});
+// [removed] GET /health/auth-debug — allowed account enumeration by email (pilot security fix)
 
-// Debug endpoint to check all users (temporary - remove after use)
-app.get('/debug/users', async (req, res) => {
-  try {
-    const { query } = await import('./db.js');
-    const result = await query('SELECT id, email, name, role, is_super_admin, created_at FROM users ORDER BY created_at DESC');
-    
-    res.json({
-      count: result.rows.length,
-      users: result.rows.map(row => ({
-        id: row.id,
-        email: row.email,
-        name: row.name,
-        role: row.role,
-        is_super_admin: row.is_super_admin,
-        created_at: row.created_at
-      }))
-    });
-  } catch (error) {
-    console.error('Debug users endpoint failed:', error);
-    res.status(500).json({ error: error.message });
-  }
-});
+// [removed] GET /debug/users — publicly dumped every user account (pilot security fix)
 
-// Emergency admin creation (temporary - remove after use)
-app.post('/emergency-create-admin', async (req, res) => {
-  try {
-    const { email, password } = req.body;
-    
-    if (!email || !password) {
-      return res.status(400).json({ error: 'Email and password required' });
-    }
-    
-    const { query } = await import('./db.js');
-    const { hashPassword } = await import('./auth.js');
-    
-    // Check if user exists
-    const existingUser = await query('SELECT * FROM users WHERE LOWER(email) = LOWER($1)', [email]);
-    
-    if (existingUser.rows.length > 0) {
-      // Update to super admin
-      await query('UPDATE users SET is_super_admin = true, updated_at = NOW() WHERE LOWER(email) = LOWER($1)', [email]);
-      res.json({ message: 'User updated to super admin', email: email.toLowerCase() });
-    } else {
-      // Create new super admin
-      const hashedPassword = await hashPassword(password);
-      const adminId = `emergency-admin-${Date.now()}`;
-      
-      await query(`
-        INSERT INTO users (id, email, name, password_hash, role, is_super_admin, created_at, updated_at)
-        VALUES ($1, $2, $3, $4, 'admin', true, NOW(), NOW())
-      `, [adminId, email.toLowerCase(), 'Emergency Admin', hashedPassword]);
-      
-      res.json({ message: 'Super admin created', email: email.toLowerCase() });
-    }
-  } catch (error) {
-    console.error('Emergency admin creation failed:', error);
-    res.status(500).json({ error: error.message });
-  }
-});
+// [removed] POST /emergency-create-admin — let anyone create/upgrade a super-admin with no auth (pilot security fix)
 
 // Auto-migration: create new tables if they don't exist
 async function runMigrations() {
@@ -560,6 +454,150 @@ async function runMigrations() {
       console.log('✅ deliveries driver_account_id column ready');
     } catch (err) {
       console.log('ℹ️ deliveries driver_account_id migration skipped:', err.message);
+    }
+
+    // ===== Business-logic workflow tables (P0 fix) =====
+    // These back the sales-order approval, revenue-recognition, inventory-movement,
+    // delivery-confirmation, and audit endpoints that previously referenced
+    // non-existent tables and returned 500 on every call.
+    try {
+      await query(`
+        CREATE TABLE IF NOT EXISTS sales_order_items (
+          id SERIAL PRIMARY KEY,
+          sales_order_id TEXT NOT NULL REFERENCES sales_orders(id) ON DELETE CASCADE,
+          inventory_id TEXT,
+          product_name TEXT,
+          quantity NUMERIC(12,2) NOT NULL DEFAULT 0,
+          unit_price NUMERIC(15,2) NOT NULL DEFAULT 0,
+          cogs_per_unit NUMERIC(15,2),
+          cogs_total NUMERIC(15,2),
+          created_at TIMESTAMPTZ DEFAULT NOW()
+        )
+      `);
+      await query(`
+        CREATE TABLE IF NOT EXISTS sales_order_approvals (
+          id SERIAL PRIMARY KEY,
+          sales_order_id TEXT NOT NULL REFERENCES sales_orders(id) ON DELETE CASCADE,
+          approver_id TEXT,
+          approver_name TEXT,
+          approval_status TEXT NOT NULL,
+          approval_date TIMESTAMPTZ,
+          approval_level INTEGER,
+          created_at TIMESTAMPTZ DEFAULT NOW()
+        )
+      `);
+      await query(`
+        CREATE TABLE IF NOT EXISTS revenue_recognition (
+          id SERIAL PRIMARY KEY,
+          sales_order_id TEXT NOT NULL REFERENCES sales_orders(id) ON DELETE CASCADE,
+          order_date DATE,
+          approval_date TIMESTAMPTZ,
+          delivery_date TIMESTAMPTZ,
+          revenue_recognized_date TIMESTAMPTZ,
+          revenue_amount NUMERIC(15,2) NOT NULL DEFAULT 0,
+          is_recognized BOOLEAN DEFAULT FALSE,
+          recognition_status TEXT DEFAULT 'PENDING',
+          created_at TIMESTAMPTZ DEFAULT NOW()
+        )
+      `);
+      await query(`
+        CREATE TABLE IF NOT EXISTS financial_transactions (
+          id SERIAL PRIMARY KEY,
+          transaction_type TEXT NOT NULL,
+          related_order_id TEXT,
+          amount NUMERIC(15,2) NOT NULL DEFAULT 0,
+          transaction_date TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          description TEXT,
+          status TEXT DEFAULT 'PENDING',
+          created_at TIMESTAMPTZ DEFAULT NOW()
+        )
+      `);
+      await query(`
+        CREATE TABLE IF NOT EXISTS inventory_transactions (
+          id SERIAL PRIMARY KEY,
+          inventory_id TEXT NOT NULL REFERENCES inventory(id) ON DELETE CASCADE,
+          transaction_type TEXT NOT NULL,
+          quantity_change NUMERIC(12,2) NOT NULL DEFAULT 0,
+          reference_type TEXT,
+          reference_id TEXT,
+          previous_quantity NUMERIC(12,2),
+          new_quantity NUMERIC(12,2),
+          created_by TEXT,
+          notes TEXT,
+          created_at TIMESTAMPTZ DEFAULT NOW()
+        )
+      `);
+      await query(`
+        CREATE TABLE IF NOT EXISTS delivery_confirmations (
+          id SERIAL PRIMARY KEY,
+          sales_order_id TEXT NOT NULL REFERENCES sales_orders(id) ON DELETE CASCADE,
+          driver_id INTEGER,
+          delivery_date TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          delivery_latitude DECIMAL(10,8),
+          delivery_longitude DECIMAL(11,8),
+          recipient_name TEXT,
+          gps_accuracy DECIMAL(10,2),
+          status TEXT DEFAULT 'CONFIRMED',
+          created_at TIMESTAMPTZ DEFAULT NOW()
+        )
+      `);
+      await query(`
+        CREATE TABLE IF NOT EXISTS material_request_approvals (
+          id SERIAL PRIMARY KEY,
+          material_request_id INTEGER NOT NULL,
+          approver_id TEXT,
+          approver_name TEXT,
+          approval_status TEXT NOT NULL,
+          approval_date TIMESTAMPTZ,
+          approval_level INTEGER,
+          created_at TIMESTAMPTZ DEFAULT NOW()
+        )
+      `);
+      await query(`
+        CREATE TABLE IF NOT EXISTS business_logic_audit_log (
+          id SERIAL PRIMARY KEY,
+          entity_type TEXT NOT NULL,
+          entity_id TEXT,
+          action TEXT NOT NULL,
+          field_name TEXT,
+          old_value TEXT,
+          new_value TEXT,
+          changed_by TEXT,
+          changed_by_name TEXT,
+          reason TEXT,
+          change_date TIMESTAMPTZ DEFAULT NOW()
+        )
+      `);
+      console.log('✅ business-logic workflow tables ready');
+    } catch (err) {
+      console.log('ℹ️ business-logic workflow tables skipped:', err.message);
+    }
+
+    // Columns required by the approval / delivery / inventory endpoints
+    try {
+      await query(`ALTER TABLE sales_orders ADD COLUMN IF NOT EXISTS approved_date TIMESTAMPTZ`);
+      await query(`ALTER TABLE sales_orders ADD COLUMN IF NOT EXISTS delivery_confirmed_by TEXT`);
+      await query(`ALTER TABLE sales_orders ADD COLUMN IF NOT EXISTS delivery_confirmed_date TIMESTAMPTZ`);
+      await query(`ALTER TABLE sales_orders ADD COLUMN IF NOT EXISTS total_cogs NUMERIC(15,2)`);
+      await query(`ALTER TABLE sales_orders ADD COLUMN IF NOT EXISTS is_inventory_deducted BOOLEAN DEFAULT FALSE`);
+      console.log('✅ sales_orders workflow columns ready');
+    } catch (err) {
+      console.log('ℹ️ sales_orders workflow columns skipped:', err.message);
+    }
+    try {
+      await query(`ALTER TABLE inventory ADD COLUMN IF NOT EXISTS cogs_per_unit NUMERIC(15,2)`);
+      await query(`ALTER TABLE inventory ADD COLUMN IF NOT EXISTS last_cogs_update TIMESTAMPTZ`);
+      console.log('✅ inventory COGS columns ready');
+    } catch (err) {
+      console.log('ℹ️ inventory COGS columns skipped:', err.message);
+    }
+    try {
+      await query(`ALTER TABLE material_requests ADD COLUMN IF NOT EXISTS inventory_updated BOOLEAN DEFAULT FALSE`);
+      await query(`ALTER TABLE material_requests ADD COLUMN IF NOT EXISTS final_approved_date TIMESTAMPTZ`);
+      await query(`ALTER TABLE material_requests ADD COLUMN IF NOT EXISTS inventory_id TEXT`);
+      console.log('✅ material_requests workflow columns ready');
+    } catch (err) {
+      console.log('ℹ️ material_requests workflow columns skipped:', err.message);
     }
 
     console.log('✅ All migrations complete');
@@ -1539,7 +1577,7 @@ app.use('/api', requireAuth);
 /**
  * FIX #1: Approve Sales Order with proper workflow
  */
-app.post('/api/sales-orders/:id/approve', async (req, res) => {
+app.post('/api/sales-orders/:id/approve', requireAdmin, async (req, res) => {
   const { approver_id, approver_name, notes } = req.body;
   const sales_order_id = req.params.id;
 
@@ -1567,10 +1605,10 @@ app.post('/api/sales-orders/:id/approve', async (req, res) => {
     );
 
     await query(
-      `UPDATE sales_orders 
-       SET status = $1, approved_date = NOW() 
+      `UPDATE sales_orders
+       SET status = $1, approved_date = NOW()
        WHERE id = $2`,
-      ['PAID', sales_order_id]
+      ['approved', sales_order_id]
     );
 
     const orderData = order.rows[0];
@@ -1706,7 +1744,7 @@ app.post('/api/sales-orders/:id/confirm-delivery', async (req, res) => {
 /**
  * FIX #3: Deduct Inventory on Sales Order Approval
  */
-app.post('/api/sales-orders/:id/deduct-inventory', async (req, res) => {
+app.post('/api/sales-orders/:id/deduct-inventory', requireAdmin, async (req, res) => {
   const sales_order_id = req.params.id;
 
   try {
@@ -1799,7 +1837,7 @@ app.post('/api/sales-orders/:id/deduct-inventory', async (req, res) => {
 /**
  * FIX #4: Approve Material Request with Inventory Update
  */
-app.post('/api/material-requests/:id/approve', async (req, res) => {
+app.post('/api/material-requests/:id/approve', requireAdmin, async (req, res) => {
   const { approver_id, approver_name, cogs_per_unit, inventory_id } = req.body;
   const material_request_id = req.params.id;
 
@@ -2042,15 +2080,15 @@ console.log('🔧 Business logic API fixes loaded successfully');
 // ----- Fleet Management Routes -----
 app.get('/api/fleet/vehicles', getVehicles);
 app.get('/api/fleet/vehicles/:id', getVehicle);
-app.post('/api/fleet/vehicles', createVehicle);
-app.put('/api/fleet/vehicles/:id', updateVehicle);
-app.delete('/api/fleet/vehicles/:id', deleteVehicle);
+app.post('/api/fleet/vehicles', requireAdmin, createVehicle);
+app.put('/api/fleet/vehicles/:id', requireAdmin, updateVehicle);
+app.delete('/api/fleet/vehicles/:id', requireAdmin, deleteVehicle);
 app.get('/api/fleet/vehicles/:id/odometer-logs', getOdometerLogs);
-app.post('/api/fleet/vehicles/:id/odometer', logOdometer);
+app.post('/api/fleet/vehicles/:id/odometer', requireAdmin, logOdometer);
 app.get('/api/fleet/vehicles/:id/maintenance', getMaintenance);
-app.post('/api/fleet/vehicles/:id/maintenance', createMaintenance);
+app.post('/api/fleet/vehicles/:id/maintenance', requireAdmin, createMaintenance);
 app.get('/api/fleet/vehicles/:id/purchase-orders', getVehiclePOs);
-app.post('/api/fleet/vehicles/:id/purchase-orders', createVehiclePO);
+app.post('/api/fleet/vehicles/:id/purchase-orders', requireAdmin, createVehiclePO);
 app.get('/api/fleet/pms-reminders', getPmsReminders);
 
 // ----- Driver Management API -----
